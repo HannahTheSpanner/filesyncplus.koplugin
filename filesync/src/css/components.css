@@ -519,3 +519,92 @@
     font-size: 13px;
     color: var(--text-tertiary);
 }
+
+/* ===== Overall upload progress ===== */
+.upload-overall {
+    display: none;
+    max-width: var(--layout-max-width);
+    margin: 0 auto 6px;
+    padding: 0 16px;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.upload-overall.visible {
+    display: flex;
+}
+
+.upload-overall-text {
+    white-space: nowrap;
+}
+
+.upload-overall .progress-bar {
+    flex: 1 1 auto;
+}
+
+/* ===== Failed uploads banner ===== */
+.failed-uploads-banner {
+    display: none;
+    max-width: calc(var(--layout-max-width) - 32px);
+    margin: 0 auto 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--danger);
+    border-radius: var(--radius-sm);
+    background: var(--danger-light);
+}
+
+.failed-uploads-banner.visible {
+    display: block;
+}
+
+.failed-uploads-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.failed-uploads-title {
+    flex: 1 1 auto;
+    font-weight: 600;
+    color: var(--danger);
+    font-size: 14px;
+}
+
+.failed-uploads-list {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.failed-uploads-list li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-top: 1px solid var(--border-light);
+}
+
+.failed-upload-info {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.failed-upload-name {
+    font-size: 13px;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.failed-upload-error {
+    font-size: 12px;
+    color: var(--danger);
+}

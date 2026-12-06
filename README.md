@@ -28,7 +28,12 @@ Works on devices running KOReader (designed for **Kindle** and **Kobo**), includ
 - **Upload Files & Folders** — Drag-and-drop or tap to upload books, or a whole folder at once
 - **Download Files** — Save any file to your phone with one tap
 - **Create Folders** — Organize your library into directories
-- **Rename & Delete** — Limited file management with confirmation dialogs
+- **Rename & Delete** — Rename files and folders, delete with confirmation dialogs (a book's reading metadata follows it on rename)
+- **Move** — Move files and folders into another folder with a folder picker; reading progress (`.sdr`) moves with the book
+- **Multi-Select** — Tick several items to move or delete them in one go, with a per-item report if something fails
+- **Safe Uploads** — Name clashes are detected before uploading: choose Replace, Keep both or Skip; a replaced file is only swapped in once the new copy is complete
+- **Upload Queue** — Per-file and overall progress, plus a list of failed uploads you can retry
+- **Hidden Files Toggle** — Show or hide dotfiles when safe mode is off
 - **Search & Sort** — Filter by name, sort by name/size/date/type
 - **Dark & Light Themes** — Auto-detected or toggled manually
 - **Multiple View Modes** — List, grid, and large grid views
@@ -136,8 +141,16 @@ Once connected, the web interface lets you:
 
 - **Browse** — Tap folders to navigate your library. Use the breadcrumb bar at the top to jump back to any parent directory.
 - **Upload** — Tap the **Upload** button in the header, then choose files or drag them into the drop zone. Multiple files can be uploaded at once. To upload a whole folder, use **Choose Folder** or drag the folder in — subfolders are recreated on the device.
-- **File details** — Tap any file to open its detail view, where you can **download**, **rename**, or **delete** it.
-- **Create folders** — Tap the **Folder** button in the header and enter a name.
+- **File details** — Tap any file to open its detail view, where you can **download**, **rename**, **move**, or **delete** it.
+- **Create folders** — Tap the **Folder** button in the header and enter a name. Names may not contain slashes, `..` or control characters, and are limited to 255 bytes.
+- **Rename, move and delete folders** — Folder rows have **Move**, **Rename** and **Delete** buttons. Deleting a folder that still has files asks for confirmation and tells you how many files it holds.
+- **Move** — Choose **Move** on a file or folder (or on a selection) and pick the destination in the folder tree; subfolders load as you expand them. FileSync never overwrites an item at the destination, refuses to move a folder into itself, and moves a book's `.sdr` reading-metadata folder along with the book. KOReader's reading history and collections are updated to the new location where your KOReader version supports it.
+- **Multi-select** — Tick the checkbox on an item's icon to select it. A selection bar shows how many items are selected, with **Select all**, **Move**, **Delete** and **Clear**. Deleting a selection asks once and lists every item. If some items cannot be moved or deleted, a report lists each one with the reason; the rest are still processed.
+- **Upload conflicts** — Before uploading, FileSync checks the destination for files with the same name and asks what to do: **Replace** the existing file, **Keep both** (the upload is saved as e.g. `book (1).epub`), or **Skip**. Tick **Do this for all conflicts** to apply the answer to the rest of the batch. A replacement is written next to the original first and only swapped in when the upload has finished, so a failed upload never destroys the old file. For folder uploads, Replace merges into the existing folder and Keep both uploads into `Folder (1)`.
+- **Upload progress and retries** — Each file shows its own progress bar, and an overall bar shows progress across a multi-file upload. Failed uploads are collected in a banner where you can **Retry** one, **Retry all**, or **Dismiss** the list.
+- **Hidden files** — With safe mode off, the eye button in the toolbar shows or hides hidden files and folders (names starting with `.`). Hidden items are shown dimmed. With safe mode on, hidden files are always hidden and cannot be changed from the web interface.
+
+KOReader's own folders are protected: the web interface cannot delete, move or rename the KOReader data folder (where its settings and plugins live), this plugin's folder, the folders that contain them, or the root of the library.
 - **Search** — Use the search bar to filter the current directory by filename.
 - **Sort** — Use the dropdown to sort by name, date, size, or type in ascending or descending order.
 
@@ -203,7 +216,37 @@ Safe mode is **enabled by default** and limits the web interface to only show fi
 - KOReader metadata directories (`.sdr` folders) are hidden and automatically cleaned up when deleting a book
 - Folders you upload are stored in full, but any file inside them that isn't a book, document, or image (a plugin's `.lua` files, for example) stays hidden until you turn safe mode off
 
+Safe mode also limits what can be changed: hidden items and files of other types cannot be renamed, moved, deleted or replaced by an upload while it is on.
+
 To toggle safe mode, open the plugin menu and tap **Safe mode**. Disabling it will show every file on the device, including hidden files and folders, which are dimmed in the listing to set them apart.
+
+## HTTP API
+
+The web interface talks to a small JSON API that you can also use from scripts or `curl`. Paths are always relative to the library root (e.g. `/Books/novel.epub`). Every path is checked on its own: `..`, NUL bytes, the root itself and protected folders are refused. Safe-mode restrictions apply to the API too.
+
+| Endpoint | Request | Response |
+|----------|---------|----------|
+| `GET /api/files` | query: `path`, `sort` (`name`/`size`/`date`/`type`), `order` (`asc`/`desc`), `filter`, `hidden=0` (leave out dotfiles), `dirs_only=1` (folders only) | `{path, entries, breadcrumbs, count, safe_mode}` |
+| `POST /api/upload` | `multipart/form-data`, query: `path` (folder), `overwrite=1` to replace an existing file | `{success, files}`; a name clash answers **409** `{error: "File already exists: <name>", code: "exists"}` (or `code: "is_dir"` when a folder has that name) |
+| `POST /api/mkdir` | `{path, recursive}` | `{success}` |
+| `POST /api/rename` | `{old_path, new_path}` | `{success}` |
+| `POST /api/move` | `{path, dest}` — or `{paths: [...], dest}` for several items | `{success, path}` (new path) — batch: see below |
+| `POST /api/delete` | `{path, delete_sdr}` — or `{paths: [...], delete_sdr}` for several items | `{success}` — batch: see below |
+
+Batch requests (`paths`) process every item even if some fail and answer `{success, succeeded, failed, results: [{path, success, error}]}` — HTTP 200 when every item succeeded, otherwise HTTP 400 with an `error` summary and the same per-item `results`. Up to 500 paths can be sent per request. Folders are deleted together with their contents.
+
+```bash
+# Move two books into /Archive
+curl -X POST http://filesync.local/api/move -H 'Content-Type: application/json' \
+     -d '{"paths": ["/Books/a.epub", "/Books/b.epub"], "dest": "/Archive"}'
+
+# Delete several items
+curl -X POST http://filesync.local/api/delete -H 'Content-Type: application/json' \
+     -d '{"paths": ["/Books/old.pdf", "/Books/Empty Folder"]}'
+
+# Upload, replacing an existing file of the same name
+curl -F 'file=@novel.epub' 'http://filesync.local/api/upload?path=/Books&overwrite=1'
+```
 
 ## Troubleshooting
 
@@ -227,6 +270,7 @@ To toggle safe mode, open the plugin menu and tap **Safe mode**. Disabling it wi
 - Very large files may time out — try uploading smaller batches
 - Ensure the target directory is writable
 - The maximum upload size is 1 GB per file
+- "File already exists" means a file with that name is already in the folder — the web interface asks whether to replace it; with `curl`, add `overwrite=1`
 
 **Large file uploads slow the device**
 - Uploading files over 100 MB may cause the e-reader UI to become temporarily unresponsive during the transfer. This is normal — the device has limited processing power. The UI will recover once the upload completes.
@@ -276,11 +320,17 @@ busted spec/json_spec.lua
 |------|--------|
 | `spec/json_spec.lua` | JSON encode/decode round-trips, edge cases, error handling |
 | `spec/fileops_spec.lua` | Path traversal prevention, filename validation, size formatting, MIME types |
+| `spec/fileops_manage_spec.lua` | Move, rename with `.sdr`, batch delete/move, protected paths, safe mode, upload overwrite semantics (on a real temporary folder) |
+| `spec/httpserver_manage_spec.lua` | `/api/move`, batch `/api/delete`, `/api/files` options and streaming upload conflicts, including traversal attempts |
 | `spec/updater_spec.lua` | Version parsing, version comparison, changelog extraction |
 | `spec/utils_spec.lua` | Plugin directory resolution, shell escaping |
 | `spec/httpserver_spec.lua` | URL decoding, query string parsing |
 
 When adding new features, please add corresponding tests for any pure-logic functions.
+
+## Credits
+
+The move, multi-select, batch delete, upload-conflict and retry features are modelled after the web file manager of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader).
 
 ## Contributors
 

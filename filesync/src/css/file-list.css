@@ -558,3 +558,96 @@
 [dir="rtl"] .file-chevron svg {
     transform: scaleX(-1);
 }
+
+/* ===== Multi-select ===== */
+/* The checkbox sits on the icon's corner so no layout (list, grid, desktop
+   table) has to make room for an extra column. */
+.file-icon {
+    position: relative;
+}
+
+.file-select {
+    position: absolute;
+    top: -7px;
+    inset-inline-start: -7px;
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 2;
+    opacity: 0;
+    transition: opacity var(--transition);
+}
+
+.file-select input {
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--primary);
+}
+
+.file-item:hover .file-select,
+.file-item.is-selected .file-select,
+.file-select:focus-within,
+body.has-selection .file-select {
+    opacity: 1;
+}
+
+.file-item.is-selected {
+    border-color: var(--primary);
+    background: var(--primary-light);
+}
+
+@media (hover: none) {
+    .file-select {
+        opacity: 1;
+    }
+}
+
+.selection-bar {
+    display: none;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    max-width: var(--layout-max-width);
+    margin: 0 auto 8px;
+    padding: 8px 16px;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow);
+}
+
+.selection-bar.visible {
+    display: flex;
+}
+
+.selection-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.selection-all input {
+    accent-color: var(--primary);
+}
+
+.selection-count {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.selection-actions {
+    display: flex;
+    gap: 6px;
+    margin-inline-start: auto;
+}

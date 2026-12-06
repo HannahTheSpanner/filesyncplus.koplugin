@@ -90,6 +90,7 @@
         <input type="text" id="searchInput" placeholder="Filter files..." oninput="onFilterChange()">
     </div>
     <div class="nav-context">
+        <button class="btn btn-secondary btn-sm nav-view-toggle" id="btnHiddenToggle" onclick="toggleHiddenFiles()" type="button" style="display:none" aria-pressed="true" title="Hide hidden files" aria-label="Hide hidden files"></button>
         <button class="btn btn-secondary btn-sm nav-view-toggle" id="btnViewMode" onclick="toggleViewMode()" type="button" aria-label="List view. Switch to grid view." title="List view. Switch to grid view."></button>
     </div>
     <select class="sort-select" id="sortSelect" onchange="onSortChange()">
@@ -143,7 +144,35 @@
 </div>
 
 <!-- Upload Progress -->
+<div class="upload-overall" id="uploadOverall" aria-live="polite">
+    <span class="upload-overall-text" id="uploadOverallText"></span>
+    <div class="progress-bar"><div class="progress-bar-fill" id="uploadOverallBar"></div></div>
+</div>
 <div class="upload-progress" id="uploadProgress"></div>
+
+<!-- Failed Uploads -->
+<div class="failed-uploads-banner" id="failedUploadsBanner" role="alert">
+    <div class="failed-uploads-header">
+        <span class="failed-uploads-title" id="failedUploadsTitle"></span>
+        <button class="btn btn-primary btn-sm" type="button" onclick="retryAllFailedUploads()" data-i18n="Retry all">Retry all</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="dismissFailedUploads()" data-i18n="Dismiss">Dismiss</button>
+    </div>
+    <ul class="failed-uploads-list" id="failedUploadsList"></ul>
+</div>
+
+<!-- Selection Bar (multi-select) -->
+<div class="selection-bar" id="selectionBar">
+    <label class="selection-all">
+        <input type="checkbox" id="selectAllCheckbox" onchange="toggleSelectAll(this.checked)">
+        <span data-i18n="Select all">Select all</span>
+    </label>
+    <span class="selection-count" id="selectionCount"></span>
+    <div class="selection-actions">
+        <button class="btn btn-secondary btn-sm" type="button" onclick="moveSelected()" data-i18n="Move">Move</button>
+        <button class="btn btn-danger btn-sm" type="button" onclick="deleteSelected()" data-i18n="Delete">Delete</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="clearSelection()" data-i18n="Clear">Clear</button>
+    </div>
+</div>
 
 <!-- File List Header -->
 <div class="file-list-header" id="fileListHeader">
@@ -195,6 +224,7 @@
             </svg>
         </button>
         <p class="modal-message" id="confirmMessage"></p>
+        <ul class="modal-item-list" id="confirmList" style="display:none"></ul>
         <p id="confirmWarning" style="display:none;font-size:13px;color:var(--danger);margin-bottom:16px;font-weight:500;"></p>
         <label id="confirmSdrOption" style="display:none;font-size:14px;color:var(--text-secondary);margin-bottom:16px;cursor:pointer;align-items:center;gap:8px;">
             <input type="checkbox" id="confirmSdrCheckbox" checked> <span id="confirmSdrLabel"></span>
@@ -202,6 +232,50 @@
         <div class="modal-actions">
             <button class="btn btn-secondary" type="button" onclick="hideConfirm()" data-i18n="Cancel">Cancel</button>
             <button class="btn btn-danger" id="confirmBtn" onclick="doConfirm()">Delete</button>
+        </div>
+    </div>
+</div>
+
+<!-- Move Dialog -->
+<div class="modal-overlay" id="moveOverlay" onclick="closeMove(event)">
+    <div class="modal" onclick="event.stopPropagation()">
+        <div class="modal-handle"></div>
+        <div class="modal-title" id="moveTitle"></div>
+        <div class="move-tree" id="moveTree"></div>
+        <p class="move-dest" id="moveDest"></p>
+        <div class="modal-actions">
+            <button class="btn btn-secondary" type="button" onclick="hideMove()" data-i18n="Cancel">Cancel</button>
+            <button class="btn btn-primary" type="button" id="moveConfirm" onclick="confirmMove()" data-i18n="Move here">Move here</button>
+        </div>
+    </div>
+</div>
+
+<!-- Upload Name Conflict Dialog -->
+<div class="modal-overlay" id="conflictOverlay">
+    <div class="modal" onclick="event.stopPropagation()">
+        <div class="modal-handle"></div>
+        <div class="modal-title" id="conflictTitle"></div>
+        <p class="modal-message" id="conflictMessage"></p>
+        <label class="modal-check" id="conflictApplyAllRow">
+            <input type="checkbox" id="conflictApplyAll"> <span data-i18n="Do this for all conflicts">Do this for all conflicts</span>
+        </label>
+        <div class="modal-actions">
+            <button class="btn btn-secondary" type="button" onclick="resolveConflict('skip')" data-i18n="Skip">Skip</button>
+            <button class="btn btn-secondary" type="button" onclick="resolveConflict('keep')" data-i18n="Keep both">Keep both</button>
+            <button class="btn btn-danger" type="button" id="conflictReplace" onclick="resolveConflict('replace')" data-i18n="Replace">Replace</button>
+        </div>
+    </div>
+</div>
+
+<!-- Batch Results Report -->
+<div class="modal-overlay" id="reportOverlay" onclick="closeReport(event)">
+    <div class="modal" onclick="event.stopPropagation()">
+        <div class="modal-handle"></div>
+        <div class="modal-title" id="reportTitle"></div>
+        <p class="modal-message" id="reportSummary"></p>
+        <ul class="modal-item-list report-list" id="reportList"></ul>
+        <div class="modal-actions">
+            <button class="btn btn-primary" type="button" onclick="hideReport()" data-i18n="Close">Close</button>
         </div>
     </div>
 </div>

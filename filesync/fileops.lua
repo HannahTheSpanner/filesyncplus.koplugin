@@ -29,8 +29,27 @@ local SAFE_MODE_EXTENSIONS = {
 --- MOBI/AZW3 extensions lookup (re-exported from Mobi module for local use)
 local MOBI_EXTENSIONS = Mobi.EXTENSIONS
 
+-- Maximum number of paths accepted by a single batch operation (deleteMany /
+-- moveMany). Bounds the per-request work so one call cannot pin the device.
+local MAX_BATCH_ITEMS = 500
+
+--- Attributes of a path without following a final symlink.
+--- A symlink is reported with mode "link", so callers unlink it instead of
+--- recursing into (or moving) whatever it points at. Falls back to
+--- lfs.attributes when symlinkattributes is unavailable.
+--- Looked up on every call so test stubs that swap lfs fields keep working.
+local function lstat(path)
+    local fn = lfs.symlinkattributes or lfs.attributes
+    return fn(path)
+end
+
 local FileOps = {
     _root_dir = "/mnt/us",
+    -- Absolute paths that must never be deleted, moved or renamed (nor any of
+    -- their ancestors, since removing an ancestor removes them too). Filled in
+    -- by the HTTP server with KOReader's data directory and this plugin's own
+    -- directory; the root directory itself is always protected.
+    _protected_paths = {},
 }
 
 function FileOps:new(o)
@@ -42,6 +61,62 @@ end
 
 function FileOps:setRootDir(dir)
     self._root_dir = dir
+end
+
+--- Set the absolute paths that delete/move/rename must never touch.
+--- Paths outside root_dir are ignored at check time, so callers can pass
+--- whatever KOReader reports without filtering.
+--- @param paths table: list of absolute paths
+function FileOps:setProtectedPaths(paths)
+    local cleaned = {}
+    for _, p in ipairs(paths or {}) do
+        if type(p) == "string" and p:sub(1, 1) == "/" then
+            p = p:gsub("//+", "/")
+            if #p > 1 and p:sub(-1) == "/" then p = p:sub(1, -2) end
+            table.insert(cleaned, p)
+        end
+    end
+    self._protected_paths = cleaned
+end
+
+--- Whether a resolved path must not be deleted, moved or renamed.
+--- The root directory is always protected, and so is every configured
+--- protected path together with all of its ancestors (deleting or moving an
+--- ancestor would take the protected path with it).
+--- @param full_path string: absolute path from _resolvePath
+--- @return boolean
+function FileOps:_isProtected(full_path)
+    if full_path == self._root_dir then
+        return true
+    end
+    for _, p in ipairs(self._protected_paths or {}) do
+        if p == full_path or p:sub(1, #full_path + 1) == full_path .. "/" then
+            return true
+        end
+    end
+    return false
+end
+
+--- Whether a path may be touched while safe mode is on.
+--- Mirrors what listDirectory shows in safe mode: no hidden (dot) component,
+--- no .sdr metadata directory component, and files must have a whitelisted
+--- extension. Anything the safe-mode listing hides is off limits.
+--- @param full_path string: absolute path from _resolvePath
+--- @param is_dir boolean: whether the path is (or will be) a directory
+--- @return boolean
+function FileOps:_isSafeModeAccessible(full_path, is_dir)
+    local rel = self:_getRelativePath(full_path)
+    local last
+    for segment in rel:gmatch("[^/]+") do
+        if segment:sub(1, 1) == "." or segment:match("%.sdr$") then
+            return false
+        end
+        last = segment
+    end
+    if not is_dir and not self:isExtensionSafe(last) then
+        return false
+    end
+    return true
 end
 
 --- Resolve and validate a path, preventing path traversal.
@@ -56,6 +131,13 @@ function FileOps:_resolvePath(rel_path)
     -- "Books " is distinct from "Books", and trimming here would make a
     -- folder that appears in a listing impossible to open (#46).
     rel_path = rel_path:gsub("//+", "/")
+
+    -- Block NUL bytes: the C calls behind lfs/os.remove/os.rename stop at the
+    -- first NUL, so "/a.lua\0.epub" would pass the safe-mode extension check
+    -- yet act on "/a.lua".
+    if rel_path:find("\0", 1, true) then
+        return nil, "Invalid characters in path"
+    end
 
     -- Block path traversal
     if rel_path:match("%.%.") then
@@ -115,6 +197,11 @@ function FileOps:_validateFilename(name)
         return false, "Empty filename"
     end
     if name:find("/", 1, true) or name:find("\0", 1, true) then
+        return false, "Invalid characters in filename"
+    end
+    -- Control characters (including newlines and DEL) are never legitimate
+    -- in a book or folder name and break headers, logs and the web UI.
+    if name:find("[%z\1-\31\127]") then
         return false, "Invalid characters in filename"
     end
     if name == "." or name == ".." then
@@ -359,9 +446,17 @@ end
 --- @param filter string: case-insensitive substring filter for filenames
 --- @param safe_mode boolean: when true, only show whitelisted file types and
 ---   hide dotfiles; when false, list every entry including hidden ones
+--- @param options table|nil: optional extra filters
+---   - show_hidden (bool): false drops dotfiles even when safe mode is off
+---     (the web UI's "show hidden files" toggle); nil/true keeps them
+---   - dirs_only (bool): list only directories, skipping .sdr metadata
+---     folders (used by the lazily loaded folder picker of the Move dialog)
 --- @return table|nil: {path, entries, breadcrumbs, count} on success
 --- @return string|nil: error message on failure
-function FileOps:listDirectory(rel_path, sort_by, sort_order, filter, safe_mode)
+function FileOps:listDirectory(rel_path, sort_by, sort_order, filter, safe_mode, options)
+    options = options or {}
+    local hide_hidden = safe_mode or options.show_hidden == false
+    local dirs_only = options.dirs_only == true
     local full_path, err = self:_resolvePath(rel_path)
     if not full_path then
         return nil, err
@@ -376,8 +471,9 @@ function FileOps:listDirectory(rel_path, sort_by, sort_order, filter, safe_mode)
     local ok, iter_err = pcall(function()
         for name in lfs.dir(full_path) do
             if name ~= "." and name ~= ".." then
-                -- Hidden entries are listed only when safe mode is off
-                if not (safe_mode and name:sub(1, 1) == ".") then
+                -- Hidden entries are listed only when safe mode is off (and
+                -- the client did not ask to hide them)
+                if not (hide_hidden and name:sub(1, 1) == ".") then
                     -- Apply filter if present
                     local include = true
                     if filter and filter ~= "" then
@@ -390,7 +486,9 @@ function FileOps:listDirectory(rel_path, sort_by, sort_order, filter, safe_mode)
                         if entry_attr then
                             local is_dir = entry_attr.mode == "directory"
                             -- Apply safe mode filter: only dirs and whitelisted extensions
-                            if safe_mode and not is_dir and not self:isExtensionSafe(name) then
+                            if dirs_only and (not is_dir or name:match("%.sdr$")) then
+                                -- folder picker: directories only, no metadata folders
+                            elseif safe_mode and not is_dir and not self:isExtensionSafe(name) then
                                 -- skip non-whitelisted file
                             elseif safe_mode and is_dir and name:match("%.sdr$") then
                                 -- skip .sdr metadata directories in safe mode
@@ -632,6 +730,84 @@ function FileOps:handleUpload(rel_dir, body, boundary)
     end
 end
 
+--- Decide where an uploaded file is written, enforcing overwrite semantics.
+--- A new name is written straight to its destination. An existing file is
+--- only replaced when options.overwrite is set, and then the data goes to
+--- "<name>.part" first: commitUpload renames it over the original once the
+--- upload is complete, so a failed or aborted upload leaves the old file intact.
+--- @param dir_path string: absolute, already validated upload directory
+--- @param filename string: sanitized file name from the multipart headers
+--- @param options table|nil: {overwrite = bool, safe_mode = bool}
+--- @return table|nil: {dest, write, staged, name} on success
+--- @return string|nil: error message on failure
+--- @return string|nil: machine-readable error code: "invalid", "exists",
+---   "is_dir" or "protected"
+function FileOps:prepareUploadTarget(dir_path, filename, options)
+    options = options or {}
+    local valid, valid_err = self:_validateFilename(filename)
+    if not valid then
+        return nil, valid_err, "invalid"
+    end
+
+    local dest = (dir_path .. "/" .. filename):gsub("//+", "/")
+    if dest:sub(1, #self._root_dir) ~= self._root_dir then
+        return nil, "Access denied: path outside root directory", "invalid"
+    end
+
+    local attr = lstat(dest)
+    if not attr then
+        return {dest = dest, write = dest, staged = false, name = filename}
+    end
+    if attr.mode == "directory" then
+        return nil, "A folder with this name already exists: " .. filename, "is_dir"
+    end
+    if not options.overwrite then
+        return nil, "File already exists: " .. filename, "exists"
+    end
+    -- Safe mode never lets a client replace a file it cannot even see.
+    if options.safe_mode and not self:_isSafeModeAccessible(dest, false) then
+        return nil, "Access denied: cannot replace this file in safe mode", "protected"
+    end
+    if self:_isProtected(dest) then
+        return nil, "Cannot replace a protected item", "protected"
+    end
+
+    local part = dest .. ".part"
+    local part_attr = lstat(part)
+    if part_attr and part_attr.mode == "directory" then
+        return nil, "Cannot stage upload: a folder named " .. filename .. ".part exists", "is_dir"
+    end
+    return {dest = dest, write = part, staged = true, name = filename}
+end
+
+--- Finish an upload prepared by prepareUploadTarget (after the file handle
+--- is closed). For a staged overwrite this atomically renames "<name>.part"
+--- over the original; on failure the staged copy is removed and the original
+--- is left untouched.
+--- @param target table: result of prepareUploadTarget
+--- @return boolean: true on success
+--- @return string|nil: error message on failure
+function FileOps:commitUpload(target)
+    if not target.staged then
+        return true
+    end
+    local ok, err = os.rename(target.write, target.dest)
+    if not ok then
+        pcall(os.remove, target.write)
+        return false, "Failed to replace the existing file: " .. tostring(err)
+    end
+    return true
+end
+
+--- Throw away a partially written upload. Only the file being written is
+--- removed: for a staged overwrite that is the .part copy, never the original.
+--- @param target table: result of prepareUploadTarget
+function FileOps:abortUpload(target)
+    if target and target.write then
+        pcall(os.remove, target.write)
+    end
+end
+
 --- Create a directory.
 --- @param rel_path string: relative path from root_dir
 --- @param options table|nil: {recursive = boolean} — when recursive, missing
@@ -723,8 +899,106 @@ function FileOps:_createDirectoryRecursive(full_path)
     return true
 end
 
---- Rename a file or directory
-function FileOps:rename(old_rel_path, new_rel_path)
+--- Move src to target (both absolute, already resolved), carrying a book's
+--- KOReader sidecar folder ("<file>.sdr") along with it.
+--- Shared by rename() and move(). Refuses: the root and protected paths,
+--- a missing source, an existing target (never overwrites), moving a folder
+--- into itself or one of its descendants, a target whose parent is not a
+--- folder, an invalid target name, and (in safe mode) anything the safe-mode
+--- listing hides. When the book moves but its .sdr cannot, the book is moved
+--- back so the two never get separated.
+--- @param src string: absolute source path
+--- @param target string: absolute target path
+--- @param options table|nil: {safe_mode = bool}
+--- @param verb string: "rename" or "move", used in error messages
+--- @return boolean: true on success
+--- @return string|table: error message on failure, {sdr_moved = bool} on success
+function FileOps:_relocate(src, target, options, verb)
+    options = options or {}
+    verb = verb or "move"
+
+    if self:_isProtected(src) then
+        return false, "Cannot " .. verb .. " a protected item"
+    end
+
+    local attr = lstat(src)
+    if not attr then
+        return false, "Source does not exist"
+    end
+    local is_dir = attr.mode == "directory"
+
+    if src == target then
+        return false, "Source and destination are the same"
+    end
+    if is_dir and target:sub(1, #src + 1) == src .. "/" then
+        return false, "Cannot move a folder into itself"
+    end
+
+    local new_name = target:match("([^/]+)$")
+    local valid, valid_err = self:_validateFilename(new_name)
+    if not valid then
+        return false, valid_err
+    end
+
+    if lstat(target) then
+        return false, "Destination already exists"
+    end
+
+    local parent = target:match("^(.*)/[^/]+$")
+    if parent == "" then parent = "/" end
+    local parent_attr = parent and lfs.attributes(parent)
+    if not parent_attr or parent_attr.mode ~= "directory" then
+        return false, "Destination folder does not exist"
+    end
+
+    if options.safe_mode then
+        if not self:_isSafeModeAccessible(src, is_dir)
+            or not self:_isSafeModeAccessible(target, is_dir) then
+            return false, "Access denied: not allowed in safe mode"
+        end
+    end
+
+    -- A book's reading progress/highlights live in "<book>.sdr" next to it.
+    local sdr_src, sdr_dst
+    if not is_dir then
+        local sdr_attr = lstat(src .. ".sdr")
+        if sdr_attr and sdr_attr.mode == "directory" then
+            sdr_src = src .. ".sdr"
+            sdr_dst = target .. ".sdr"
+            if lstat(sdr_dst) then
+                return false, "Destination already has reading metadata (" .. new_name .. ".sdr)"
+            end
+        end
+    end
+
+    local ok, rename_err = os.rename(src, target)
+    if not ok then
+        return false, "Cannot " .. verb .. ": " .. tostring(rename_err)
+    end
+
+    if sdr_src then
+        local sdr_ok, sdr_err = os.rename(sdr_src, sdr_dst)
+        if not sdr_ok then
+            -- Put the book back so it stays next to its metadata.
+            local back_ok = os.rename(target, src)
+            if not back_ok then
+                logger.warn("FileSync: could not roll back", target, "to", src)
+            end
+            return false, "Cannot " .. verb .. " reading metadata (.sdr): " .. tostring(sdr_err)
+        end
+    end
+
+    logger.info("FileSync: " .. verb, src, "->", target)
+    return true, {sdr_moved = sdr_src ~= nil, is_dir = is_dir}
+end
+
+--- Rename a file or directory. A book's .sdr metadata folder is renamed with it.
+--- @param old_rel_path string: current path relative to root_dir
+--- @param new_rel_path string: new path relative to root_dir
+--- @param options table|nil: {safe_mode = bool}
+--- @return boolean: true on success
+--- @return string|table: error message on failure, details on success
+function FileOps:rename(old_rel_path, new_rel_path, options)
     local old_path, err1 = self:_resolvePath(old_rel_path)
     if not old_path then
         return false, err1
@@ -735,39 +1009,69 @@ function FileOps:rename(old_rel_path, new_rel_path)
         return false, err2
     end
 
-    -- Check source exists
-    local attr = lfs.attributes(old_path)
-    if not attr then
-        return false, "Source does not exist"
-    end
-
-    -- Check destination doesn't exist
-    local dest_attr = lfs.attributes(new_path)
-    if dest_attr then
-        return false, "Destination already exists"
-    end
-
-    -- Validate new name
-    local new_name = new_path:match("([^/]+)$")
-    local valid, valid_err = self:_validateFilename(new_name)
-    if not valid then
-        return false, valid_err
-    end
-
-    local ok, rename_err = os.rename(old_path, new_path)
-    if not ok then
-        return false, "Cannot rename: " .. tostring(rename_err)
-    end
-
-    logger.info("FileSync: Renamed", old_path, "to", new_path)
-    return true
+    return self:_relocate(old_path, new_path, options, "rename")
 end
 
---- Delete a file or directory (directories are deleted recursively)
+--- Move a file or folder into another existing folder, keeping its name.
+--- A book's .sdr metadata folder moves with it. Never overwrites.
+--- @param rel_path string: item to move, relative to root_dir
+--- @param dest_rel_dir string: destination folder, relative to root_dir
+--- @param options table|nil: {safe_mode = bool}
+--- @return boolean: true on success
+--- @return string|table: error message on failure, details on success
+---   ({sdr_moved, is_dir, new_path} where new_path is relative to root_dir)
+function FileOps:move(rel_path, dest_rel_dir, options)
+    if type(rel_path) ~= "string" or type(dest_rel_dir) ~= "string" then
+        return false, "Invalid path"
+    end
+    local src, err = self:_resolvePath(rel_path)
+    if not src then
+        return false, err
+    end
+    local dest_dir, dest_err = self:_resolvePath(dest_rel_dir)
+    if not dest_dir then
+        return false, dest_err
+    end
+
+    if self:_isProtected(src) then
+        return false, "Cannot move a protected item"
+    end
+
+    local dest_attr = lfs.attributes(dest_dir)
+    if not dest_attr then
+        return false, "Destination folder does not exist"
+    end
+    if dest_attr.mode ~= "directory" then
+        return false, "Destination is not a folder"
+    end
+
+    if options and options.safe_mode and dest_dir ~= self._root_dir
+        and not self:_isSafeModeAccessible(dest_dir, true) then
+        return false, "Access denied: not allowed in safe mode"
+    end
+
+    local name = src:match("([^/]+)$")
+    local target = (dest_dir .. "/" .. name):gsub("//+", "/")
+    if target == src then
+        return false, "Item is already in this folder"
+    end
+
+    local ok, info = self:_relocate(src, target, options, "move")
+    if ok then
+        info.new_path = self:_getRelativePath(target)
+    end
+    return ok, info
+end
+
+--- Delete a file or directory (directories are deleted recursively).
+--- Symlinks are removed themselves, never followed.
 --- @param rel_path string: relative path to delete
 --- @param options table|nil: optional settings
----   - safe_mode (bool): when true, auto-delete associated .sdr directory for book files
+---   - safe_mode (bool): when true, auto-delete associated .sdr directory for
+---     book files, and refuse paths the safe-mode listing hides
 ---   - delete_sdr (bool): when true (and not safe_mode), delete associated .sdr directory
+--- @return boolean: true on success
+--- @return string|nil: error message on failure
 function FileOps:delete(rel_path, options)
     local full_path, err = self:_resolvePath(rel_path)
     if not full_path then
@@ -778,13 +1082,20 @@ function FileOps:delete(rel_path, options)
     if full_path == self._root_dir then
         return false, "Cannot delete root directory"
     end
+    if self:_isProtected(full_path) then
+        return false, "Cannot delete a protected item"
+    end
 
-    local attr = lfs.attributes(full_path)
+    local attr = lstat(full_path)
     if not attr then
         return false, "Path does not exist"
     end
 
     local is_file = attr.mode ~= "directory"
+
+    if options and options.safe_mode and not self:_isSafeModeAccessible(full_path, not is_file) then
+        return false, "Access denied: not allowed in safe mode"
+    end
 
     if attr.mode == "directory" then
         local ok, del_err = self:_deleteRecursive(full_path)
@@ -813,7 +1124,7 @@ function FileOps:delete(rel_path, options)
 
         if should_delete_sdr then
             local sdr_path = full_path .. ".sdr"
-            local sdr_attr = lfs.attributes(sdr_path)
+            local sdr_attr = lstat(sdr_path)
             if sdr_attr and sdr_attr.mode == "directory" then
                 local sdr_ok, sdr_err = self:_deleteRecursive(sdr_path)
                 if sdr_ok then
@@ -826,6 +1137,103 @@ function FileOps:delete(rel_path, options)
     end
 
     return true
+end
+
+--- Run a per-path operation over a client-supplied list of paths.
+--- Every path is validated on its own by the operation (root jail, safe mode,
+--- protection), so one bad entry never aborts the rest. Items are processed
+--- shallowest first; an item inside another selected item that already
+--- succeeded is reported as done (it went along with its parent) instead of
+--- failing with "does not exist".
+--- @param paths table: list of relative paths
+--- @param op function(rel_path) -> ok, err
+--- @return table|nil: {results = {{path, success, error}}, succeeded, failed}
+--- @return string|nil: error message when the list itself is unusable
+function FileOps:_runBatch(paths, op)
+    if type(paths) ~= "table" or #paths == 0 then
+        return nil, "No paths provided"
+    end
+    if #paths > MAX_BATCH_ITEMS then
+        return nil, "Too many items (limit: " .. MAX_BATCH_ITEMS .. ")"
+    end
+
+    local items = {}
+    for i, p in ipairs(paths) do
+        local item = {index = i, path = type(p) == "string" and p or tostring(p)}
+        if type(p) == "string" then
+            item.full = self:_resolvePath(p)
+        end
+        items[i] = item
+    end
+
+    local order = {}
+    for i = 1, #items do order[i] = items[i] end
+    table.sort(order, function(a, b)
+        local la, lb = a.full and #a.full or 0, b.full and #b.full or 0
+        if la ~= lb then return la < lb end
+        return a.index < b.index
+    end)
+
+    local done = {} -- full paths that were handled successfully
+    local results = {}
+    local succeeded, failed = 0, 0
+    for _, item in ipairs(order) do
+        local covered = false
+        if item.full then
+            for _, d in ipairs(done) do
+                if d == item.full or item.full:sub(1, #d + 1) == d .. "/" then
+                    covered = true
+                    break
+                end
+            end
+        end
+
+        local ok, err
+        if covered then
+            ok = true
+        elseif type(paths[item.index]) ~= "string" then
+            ok, err = false, "Invalid path"
+        else
+            ok, err = op(item.path)
+        end
+
+        if ok then
+            succeeded = succeeded + 1
+            if item.full then table.insert(done, item.full) end
+            results[item.index] = {path = item.path, success = true}
+        else
+            failed = failed + 1
+            results[item.index] = {path = item.path, success = false, error = tostring(err or "Failed")}
+        end
+    end
+
+    return {results = results, succeeded = succeeded, failed = failed}
+end
+
+--- Delete several files/folders at once, reporting the outcome per item.
+--- @param paths table: list of relative paths
+--- @param options table|nil: same options as delete()
+--- @return table|nil: {results = {{path, success, error}}, succeeded, failed}
+--- @return string|nil: error message when the list itself is unusable
+function FileOps:deleteMany(paths, options)
+    return self:_runBatch(paths, function(rel_path)
+        return self:delete(rel_path, options)
+    end)
+end
+
+--- Move several files/folders into one destination folder, reporting the
+--- outcome per item.
+--- @param paths table: list of relative paths
+--- @param dest_rel_dir string: destination folder, relative to root_dir
+--- @param options table|nil: same options as move()
+--- @return table|nil: {results = {{path, success, error}}, succeeded, failed}
+--- @return string|nil: error message when the list itself is unusable
+function FileOps:moveMany(paths, dest_rel_dir, options)
+    return self:_runBatch(paths, function(rel_path)
+        local ok, info = self:move(rel_path, dest_rel_dir, options)
+        if ok then return true end
+        return false, info
+    end)
 end
 
 --- Recursively count all files (not directories) inside a directory tree
@@ -858,7 +1266,8 @@ function FileOps:_deleteRecursive(path)
         for name in lfs.dir(path) do
             if name ~= "." and name ~= ".." then
                 local entry_path = path .. "/" .. name
-                local entry_attr = lfs.attributes(entry_path)
+                -- lstat: a symlink is unlinked, never followed out of the tree
+                local entry_attr = lstat(entry_path)
                 if entry_attr then
                     if entry_attr.mode == "directory" then
                         local del_ok, del_err = self:_deleteRecursive(entry_path)

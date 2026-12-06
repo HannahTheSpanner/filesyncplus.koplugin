@@ -167,6 +167,33 @@ function FileSyncManager:stopMdns()
     end
 end
 
+--- Keep KOReader's reading history and collections pointing at a file or
+--- folder that was moved/renamed from the web UI (what KOReader's own file
+--- manager does on a move). Best effort: each call is guarded, so a KOReader
+--- version without these APIs simply skips the update.
+--- @param old_path string: absolute old path
+--- @param new_path string: absolute new path
+--- @param is_dir boolean|nil: true for folders, nil when unknown
+function FileSyncManager.onPathMoved(old_path, new_path, is_dir)
+    local lfs_ok, lfs = pcall(require, "libs/libkoreader-lfs")
+    if not lfs_ok then lfs_ok, lfs = pcall(require, "lfs") end
+    if is_dir == nil and lfs_ok then
+        is_dir = lfs.attributes(new_path, "mode") == "directory"
+    end
+    for _, name in ipairs({"readhistory", "readcollection"}) do
+        local ok, mod = pcall(require, name)
+        if ok and type(mod) == "table" then
+            local fn = is_dir and mod.updateItemsByPath or mod.updateItem
+            if type(fn) == "function" then
+                local upd_ok, err = pcall(fn, mod, old_path, new_path)
+                if not upd_ok then
+                    logger.warn("FileSync: could not update", name, err)
+                end
+            end
+        end
+    end
+end
+
 function FileSyncManager:getSafeMode()
     return G_reader_settings:readSetting("filesync_safe_mode", true)
 end
@@ -486,6 +513,7 @@ function FileSyncManager:start(silent)
                     port = p,
                     root_dir = root_dir,
                     device_info_provider = device_info_provider,
+                    path_moved_hook = self.onPathMoved,
                 }
                 self._server:start()
             end)

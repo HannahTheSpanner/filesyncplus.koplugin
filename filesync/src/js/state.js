@@ -13,6 +13,16 @@
     var filterTimer = null;
     var currentEntries = [];
     var currentDetailEntry = null;
+    // Multi-select: relative path -> true for every ticked row in this folder
+    var selectedPaths = Object.create(null);
+    // Safe mode as last reported by /api/files (hidden toggle only applies off it)
+    var currentSafeMode = true;
+    var HIDDEN_STORAGE_KEY = "filesync_show_hidden";
+    // Hidden files were always listed when safe mode is off; keep that default.
+    var showHidden = true;
+    try {
+        if (localStorage.getItem(HIDDEN_STORAGE_KEY) === '0') showHidden = false;
+    } catch (e) {}
     var viewMode = 'list';
     try {
         var storedViewMode = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
@@ -44,6 +54,9 @@
         download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
         edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
         rename: '<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M10.0714 1.7143C9.7164 1.7143 9.4286 2.0021 9.4286 2.3571C9.4286 2.7122 9.7164 3 10.0714 3H11.3571V21H10.0714C9.7164 21 9.4286 21.2878 9.4286 21.6429C9.4286 21.9979 9.7164 22.2857 10.0714 22.2857H13.9286C14.2836 22.2857 14.5714 21.9979 14.5714 21.6429C14.5714 21.2878 14.2836 21 13.9286 21H12.6429V3H13.9286C14.2836 3 14.5714 2.7122 14.5714 2.3571C14.5714 2.0021 14.2836 1.7143 13.9286 1.7143H10.0714Z"/><path d="M5.3571 5.1596H10.5V6.4454H5.3571C4.5287 6.4454 3.8571 7.1169 3.8571 7.9454V16.0882C3.8571 16.9167 4.5287 17.5882 5.3571 17.5882H10.5V18.8739H5.3571C3.8186 18.8739 2.5714 17.6267 2.5714 16.0882V7.9454C2.5714 6.4068 3.8186 5.1596 5.3571 5.1596Z"/><path d="M18.6429 17.5882H13.5V18.8739H18.6429C20.1813 18.8739 21.4286 17.6267 21.4286 16.0882V7.9454C21.4286 6.4068 20.1813 5.1596 18.6429 5.1596H13.5V6.4454H18.6429C19.4713 6.4454 20.1429 7.1169 20.1429 7.9454V16.0882C20.1429 16.9167 19.4713 17.5882 18.6429 17.5882Z"/></svg>',
+        move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 015.5 5H10l2 2h6.5A2.5 2.5 0 0121 9.5v7A2.5 2.5 0 0118.5 19h-13A2.5 2.5 0 013 16.5z"/><path d="M9 13h6"/><path d="M13 10.5l2.5 2.5-2.5 2.5"/></svg>',
+        eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+        eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0112 19c-7 0-11-7-11-7a18.45 18.45 0 015.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 7 11 7a18.5 18.5 0 01-2.16 3.19"/><path d="M14.12 14.12a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
         trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>',
         empty: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>'
     };

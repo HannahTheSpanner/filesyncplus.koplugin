@@ -16,7 +16,11 @@
             throw new Error(res.ok ? 'Invalid server response' : 'Server error (' + res.status + ')');
         }
         if (!res.ok || data.error) {
-            throw new Error(data.error || 'Request failed (' + res.status + ')');
+            var err = new Error(data.error || 'Request failed (' + res.status + ')');
+            // Batch endpoints put per-item results next to the error.
+            err.data = data;
+            err.status = res.status;
+            throw err;
         }
         return data;
     }

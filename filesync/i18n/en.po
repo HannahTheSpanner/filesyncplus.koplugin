@@ -428,3 +428,136 @@ msgstr ""
 
 msgid "Name under which the server is reachable on the local network (e.g. http://filesync.local). Works out of the box on macOS, iOS and Windows; Linux needs avahi; most Android browsers cannot resolve .local names, so use the IP address or QR code there."
 msgstr ""
+
+# File management (move, multi-select, upload conflicts) — modelled after CrossPoint Reader
+msgid "Select"
+msgstr ""
+
+msgid "Select all"
+msgstr ""
+
+msgid "{n} selected"
+msgstr ""
+
+msgid "Clear"
+msgstr ""
+
+msgid "Move"
+msgstr ""
+
+msgid "Move here"
+msgstr ""
+
+msgid "Move: {name}"
+msgstr ""
+
+msgid "Move {n} items"
+msgstr ""
+
+msgid "Moved successfully"
+msgstr ""
+
+msgid "Move failed:"
+msgstr ""
+
+msgid "{n} items moved"
+msgstr ""
+
+msgid "Some items could not be moved"
+msgstr ""
+
+msgid "Already in this folder"
+msgstr ""
+
+msgid "Destination:"
+msgstr ""
+
+msgid "Expand"
+msgstr ""
+
+msgid "Delete selected"
+msgstr ""
+
+msgid "Delete these {n} items?"
+msgstr ""
+
+msgid "Selected folders will be deleted with everything inside them."
+msgstr ""
+
+msgid "{n} items deleted"
+msgstr ""
+
+msgid "Some items could not be deleted"
+msgstr ""
+
+msgid "{n} of {m} items failed"
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Show hidden files"
+msgstr ""
+
+msgid "Hide hidden files"
+msgstr ""
+
+msgid "Name already in use"
+msgstr ""
+
+msgid "A file named \"{name}\" already exists here."
+msgstr ""
+
+msgid "A folder named \"{name}\" already exists here."
+msgstr ""
+
+msgid "A folder named \"{name}\" already exists here. Replace merges into it and overwrites files with the same name."
+msgstr ""
+
+msgid "Do this for all conflicts"
+msgstr ""
+
+msgid "Replace"
+msgstr ""
+
+msgid "Keep both"
+msgstr ""
+
+msgid "Skip"
+msgstr ""
+
+msgid "Skipped"
+msgstr ""
+
+msgid "Uploaded {n} of {m} files"
+msgstr ""
+
+msgid "{n} uploads failed"
+msgstr ""
+
+msgid "Retry"
+msgstr ""
+
+msgid "Retry all"
+msgstr ""
+
+msgid "Dismiss"
+msgstr ""
+
+msgid "Name cannot be empty"
+msgstr ""
+
+msgid "Name cannot contain slashes"
+msgstr ""
+
+msgid "Name cannot be . or .."
+msgstr ""
+
+msgid "Name cannot contain .."
+msgstr ""
+
+msgid "Name contains invalid characters"
+msgstr ""
+
+msgid "Name is too long"
+msgstr ""

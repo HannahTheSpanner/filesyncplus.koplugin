@@ -4,6 +4,8 @@
         currentPath = path || '/';
         currentFilter = '';
         document.getElementById('searchInput').value = '';
+        // A selection only makes sense inside the folder it was made in.
+        selectedPaths = Object.create(null);
         loadFiles();
     }
 
@@ -50,9 +52,12 @@
                 path: currentPath,
                 sort: currentSort,
                 order: currentOrder,
-                filter: currentFilter
+                filter: currentFilter,
+                hidden: showHidden ? '1' : '0'
             });
             var data = await api('GET', '/api/files?' + params);
+            currentSafeMode = data.safe_mode !== false;
+            updateHiddenToggle();
             renderBreadcrumbs(data.breadcrumbs);
             renderFiles(data.entries);
             updateParentNav();
@@ -89,8 +94,10 @@
 
     function renderFiles(entries) {
         currentEntries = entries || [];
+        pruneSelection();
         var list = document.getElementById('fileList');
         if (!entries || entries.length === 0) {
+            updateSelectionBar();
             list.innerHTML = '<div class="empty-state">' + icons.empty +
                 '<div class="empty-state-text">' + escapeHtml(t('This folder is empty')) + '</div>' +
                 '<div class="empty-state-sub">' + escapeHtml(t('Upload files or create a new folder')) + '</div></div>';
@@ -113,10 +120,15 @@
             var tableTypeLabel = entry.is_dir ? t('Folder label') : (displayParts.extensionLabel || t('Unknown'));
             var itemClass = 'file-item ' + (entry.is_dir ? 'is-dir' : 'is-file');
             if (entry.name && entry.name.charAt(0) === '.') itemClass += ' is-hidden';
+            var isSelected = !!selectedPaths[entry.path];
+            if (isSelected) itemClass += ' is-selected';
 
-            html += '<div class="' + itemClass + '" onclick="onFileClick(event, ' + (entry.is_dir ? 'true' : 'false') + ', \'' + escapeAttr(entry.path) + '\')">';
+            html += '<div class="' + itemClass + '" data-idx="' + idx + '" onclick="onFileClick(event, ' + (entry.is_dir ? 'true' : 'false') + ', \'' + escapeAttr(entry.path) + '\')">';
             html += '<div class="file-main">';
-            html += '<div class="file-icon ' + typeClass + '">' + icon + '</div>';
+            html += '<div class="file-icon ' + typeClass + '">' + icon +
+                '<label class="file-select" onclick="event.stopPropagation()" title="' + escapeHtml(t('Select')) + '">' +
+                '<input type="checkbox" aria-label="' + escapeHtml(t('Select') + ' ' + entry.name) + '"' + (isSelected ? ' checked' : '') +
+                ' onchange="onSelectChange(' + idx + ', this.checked)"></label></div>';
             html += '<div class="file-info">';
             html += '<div class="file-name">' + escapeHtml(displayParts.baseName) + '</div>';
             html += '<div class="file-meta">';
@@ -129,6 +141,7 @@
             html += '<div class="file-table-cell file-table-type">' + escapeHtml(tableTypeLabel) + '</div>';
             if (entry.is_dir) {
                 html += '<div class="file-actions">';
+                html += '<button class="btn-icon" onclick="event.stopPropagation(); moveItems([currentEntries[' + idx + ']])" title="' + escapeHtml(t('Move')) + '">' + icons.move + '</button>';
                 html += '<button class="btn-icon" onclick="event.stopPropagation(); renameItem(\'' + escapeAttr(entry.path) + '\', \'' + escapeAttr(entry.name) + '\')" title="' + escapeHtml(t('Rename')) + '">' + icons.rename + '</button>';
                 html += '<button class="btn-icon" onclick="event.stopPropagation(); deleteItem(\'' + escapeAttr(entry.path) + '\', \'' + escapeAttr(entry.name) + '\', true, false, ' + (entry.is_empty ? 'true' : 'false') + ')" title="' + escapeHtml(t('Delete')) + '">' + icons.trash + '</button>';
                 html += '</div>';
@@ -148,6 +161,7 @@
         }
         list.innerHTML = html;
         updateViewModeUI();
+        updateSelectionBar();
     }
 
     window.onFileClick = function(event, isDir, path) {
