@@ -43,6 +43,7 @@ JS_FILES="
   $SRC_DIR/js/editor.js
   $SRC_DIR/js/file-list.js
   $SRC_DIR/js/file-ops.js
+  $SRC_DIR/js/selection.js
   $SRC_DIR/js/drag-drop.js
   $SRC_DIR/js/app.js
 "

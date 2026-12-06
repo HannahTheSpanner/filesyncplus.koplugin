@@ -48,7 +48,21 @@ local HttpServer = {
     -- filesync/deviceinfo.lua). Injected by FileSyncManager so this module
     -- doesn't need KOReader's Device and stays testable; nil omits the block.
     device_info_provider = nil,
+    -- Optional function(old_abs, new_abs, is_dir) called after a successful
+    -- move/rename so KOReader's history and collections can follow the file.
+    -- Injected by FileSyncManager; errors are caught and only logged.
+    path_moved_hook = nil,
 }
+
+--- Load LuaFileSystem the same way fileops does (standard name first, then
+--- KOReader's bundled copy). Returns nil when neither is available.
+local function loadLfs()
+    local ok, mod = pcall(require, "lfs")
+    if not ok then
+        ok, mod = pcall(require, "libs/libkoreader-lfs")
+    end
+    return ok and mod or nil
+end
 
 function HttpServer:new(o)
     o = o or {}
@@ -72,6 +86,9 @@ function HttpServer:start()
     end
     self._fileops = result
     self._fileops:setRootDir(self.root_dir)
+    if self._fileops.setProtectedPaths then
+        self._fileops:setProtectedPaths(self:_protectedPaths())
+    end
     logger.info("FileSync HTTP: fileops module loaded, root_dir =", self.root_dir)
 
     local server, err = socket.bind("*", self.port)
@@ -85,6 +102,56 @@ function HttpServer:start()
 
     -- Schedule polling via UIManager
     self:_schedulePoll()
+end
+
+--- Absolute paths the web UI must never delete, move or rename: KOReader's
+--- data directory (settings, plugins, fonts...) and this plugin's directory.
+--- Relative paths (KOReader usually runs from its own directory, so the data
+--- dir is often ".") are made absolute against the current directory.
+--- @return table: list of absolute paths
+function HttpServer:_protectedPaths()
+    local paths = {}
+    local lfs_mod = loadLfs()
+    local function add(p)
+        if type(p) ~= "string" or p == "" then return end
+        if p:sub(1, 1) ~= "/" then
+            local cwd = lfs_mod and lfs_mod.currentdir and lfs_mod.currentdir()
+            if not cwd then return end
+            p = cwd .. "/" .. p
+        end
+        -- Drop "." segments ("/a/./b", trailing "/.") so prefix checks match.
+        p = p:gsub("/%./", "/"):gsub("/%./", "/"):gsub("/%.$", "")
+        table.insert(paths, p)
+    end
+    local ok, DataStorage = pcall(require, "datastorage")
+    if ok and type(DataStorage) == "table" then
+        local got, dir = pcall(function()
+            if DataStorage.getFullDataDir then
+                return DataStorage:getFullDataDir()
+            end
+            return DataStorage:getDataDir()
+        end)
+        if got then add(dir) end
+    end
+    add(Utils.getPluginDir())
+    return paths
+end
+
+--- Tell KOReader (history, collections) that a file or folder moved.
+--- Never raises: the move already happened and must be reported as such.
+--- @param old_rel string: old path relative to root_dir
+--- @param new_rel string: new path relative to root_dir
+--- @param is_dir boolean: whether a folder moved
+function HttpServer:_notifyPathMoved(old_rel, new_rel, is_dir)
+    local hook = self.path_moved_hook
+    if type(hook) ~= "function" or not self._fileops then return end
+    local old_abs = self._fileops:_resolvePath(old_rel)
+    local new_abs = self._fileops:_resolvePath(new_rel)
+    if not old_abs or not new_abs then return end
+    local ok, err = pcall(hook, old_abs, new_abs, is_dir)
+    if not ok then
+        logger.warn("FileSync HTTP: path move hook failed:", err)
+    end
 end
 
 --- Stop the HTTP server: close the socket, clear caches, and stop polling.
@@ -204,7 +271,11 @@ function HttpServer:_handleClient(client)
         end
         local content_type = headers["content-type"] or ""
         local dir = query.path or "/"
-        self:_handleStreamingUpload(client, content_length, content_type, dir)
+        local upload_options = {
+            overwrite = query.overwrite == "1" or query.overwrite == "true",
+            safe_mode = self:_getSafeMode(),
+        }
+        self:_handleStreamingUpload(client, content_length, content_type, dir, upload_options)
         return
     end
 
@@ -221,6 +292,18 @@ function HttpServer:_handleClient(client)
 
     -- Route the request
     self:_route(client, method, path_part, query, headers, body)
+end
+
+--- Current safe-mode setting, read from the manager. Defaults to true (the
+--- restrictive choice) if the manager cannot be loaded.
+--- @return boolean
+function HttpServer:_getSafeMode()
+    local ok, manager = pcall(require, "filesync/filesyncmanager")
+    if ok and type(manager) == "table" and manager.getSafeMode then
+        local got, safe = pcall(manager.getSafeMode, manager)
+        if got then return safe and true or false end
+    end
+    return true
 end
 
 function HttpServer:_readBody(client, length)
@@ -255,17 +338,23 @@ end
 ---                          any field KOReader can't provide is left out.
 ---                          See filesync/deviceinfo.lua.
 ---   GET  /api/home       - returns {home: string|null} (KOReader home_dir, relative to root_dir)
----   GET  /api/files      - list directory (query: path, sort, order, filter)
+---   GET  /api/files      - list directory (query: path, sort, order, filter,
+---                          hidden=0 to hide dotfiles, dirs_only=1 for folders only);
+---                          response also carries safe_mode
 ---   GET  /api/dirinfo    - recursive file count (query: path)
 ---   GET  /api/metadata   - file metadata (query: path)
 ---   GET  /api/cover      - book cover image (query: path)
 ---   GET  /api/download   - file download (query: path, preview)
 ---   GET  /api/read       - read a text file for the editor (query: path)
 ---   POST /api/save       - save a text file (body: {path, content}) — disabled in safe mode
----   POST /api/upload     - multipart file upload (query: path)
+---   POST /api/upload     - multipart file upload (query: path, overwrite=1 to
+---                          replace an existing file; otherwise 409 code "exists")
 ---   POST /api/mkdir      - create directory (body: {path, recursive})
----   POST /api/rename     - rename file/dir (body: {old_path, new_path})
----   POST /api/delete     - delete file/dir (body: {path, delete_sdr})
+---   POST /api/rename     - rename file/dir (body: {old_path, new_path}); carries .sdr
+---   POST /api/move       - move into a folder (body: {path, dest} or {paths, dest})
+---   POST /api/delete     - delete file/dir (body: {path, delete_sdr} or {paths, delete_sdr})
+---   Batch forms answer {success, results = [{path, success, error}], succeeded,
+---   failed}: 200 when every item succeeded, 400 (with error) otherwise.
 function HttpServer:_route(client, method, path, query, headers, body)
     -- Handle CORS preflight
     if method == "OPTIONS" then
@@ -402,8 +491,13 @@ function HttpServer:_route(client, method, path, query, headers, body)
             local sort_by = query.sort or "name"
             local sort_order = query.order or "asc"
             local filter = query.filter or ""
-            local result, err_msg = FileOps:listDirectory(dir, sort_by, sort_order, filter, safe_mode)
+            local list_options = {
+                show_hidden = query.hidden ~= "0",
+                dirs_only = query.dirs_only == "1",
+            }
+            local result, err_msg = FileOps:listDirectory(dir, sort_by, sort_order, filter, safe_mode, list_options)
             if result then
+                result.safe_mode = safe_mode and true or false
                 self:_sendJSON(client, 200, result)
             else
                 self:_sendJSON(client, 400, {error = err_msg or "Cannot list directory"})
@@ -522,9 +616,11 @@ function HttpServer:_route(client, method, path, query, headers, body)
 
         elseif method == "POST" and path == "/api/rename" then
             local data = JSON.decode(body)
-            if data and data.old_path and data.new_path then
-                local ok, err_msg = FileOps:rename(data.old_path, data.new_path)
+            if data and type(data.old_path) == "string" and type(data.new_path) == "string" then
+                local ok, info = FileOps:rename(data.old_path, data.new_path, {safe_mode = safe_mode})
+                local err_msg = not ok and info or nil
                 if ok then
+                    self:_notifyPathMoved(data.old_path, data.new_path, type(info) == "table" and info.is_dir)
                     self:_sendJSON(client, 200, {success = true})
                 else
                     self:_sendJSON(client, 400, {error = err_msg or "Cannot rename"})
@@ -533,13 +629,52 @@ function HttpServer:_route(client, method, path, query, headers, body)
                 self:_sendJSON(client, 400, {error = "Missing old_path or new_path"})
             end
 
+        elseif method == "POST" and path == "/api/move" then
+            local data = JSON.decode(body)
+            if type(data) ~= "table" or type(data.dest) ~= "string" then
+                self:_sendJSON(client, 400, {error = "Missing dest"})
+            elseif data.path ~= nil and data.paths ~= nil then
+                self:_sendJSON(client, 400, {error = "Provide either path or paths, not both"})
+            elseif data.paths ~= nil then
+                local move_options = {safe_mode = safe_mode}
+                local batch, batch_err = FileOps:moveMany(data.paths, data.dest, move_options)
+                if batch then
+                    -- Moved items are re-resolved for the history hook only.
+                    for _, r in ipairs(batch.results) do
+                        if r.success then
+                            local name = r.path:match("([^/]+)/*$")
+                            if name then
+                                local new_rel = (data.dest .. "/" .. name):gsub("//+", "/")
+                                self:_notifyPathMoved(r.path, new_rel, nil)
+                            end
+                        end
+                    end
+                end
+                self:_sendBatchResult(client, batch, batch_err, "moved")
+            elseif type(data.path) == "string" then
+                local ok, info = FileOps:move(data.path, data.dest, {safe_mode = safe_mode})
+                if ok then
+                    self:_notifyPathMoved(data.path, info.new_path, info.is_dir)
+                    self:_sendJSON(client, 200, {success = true, path = info.new_path})
+                else
+                    self:_sendJSON(client, 400, {error = info or "Cannot move"})
+                end
+            else
+                self:_sendJSON(client, 400, {error = "Missing path"})
+            end
+
         elseif method == "POST" and path == "/api/delete" then
             local data = JSON.decode(body)
-            if data and data.path then
-                local delete_options = {
-                    safe_mode = safe_mode,
-                    delete_sdr = data.delete_sdr == true,
-                }
+            local delete_options = {
+                safe_mode = safe_mode,
+                delete_sdr = type(data) == "table" and data.delete_sdr == true,
+            }
+            if type(data) == "table" and data.path ~= nil and data.paths ~= nil then
+                self:_sendJSON(client, 400, {error = "Provide either path or paths, not both"})
+            elseif type(data) == "table" and data.paths ~= nil then
+                local batch, batch_err = FileOps:deleteMany(data.paths, delete_options)
+                self:_sendBatchResult(client, batch, batch_err, "deleted")
+            elseif data and data.path then
                 local ok, err_msg = FileOps:delete(data.path, delete_options)
                 if ok then
                     self:_sendJSON(client, 200, {success = true})
@@ -555,6 +690,32 @@ function HttpServer:_route(client, method, path, query, headers, body)
         end
     else
         self:_sendError(client, 404, "Not Found")
+    end
+end
+
+--- Send the outcome of a batch operation (FileOps:_runBatch result).
+--- 200 when every item succeeded; otherwise 400 with a summary error and the
+--- per-item results, so clients can tell exactly which items failed.
+--- @param client userdata: the connected client socket
+--- @param batch table|nil: {results, succeeded, failed}
+--- @param batch_err string|nil: error when the request itself was unusable
+--- @param verb string: past-tense verb for the summary ("deleted", "moved")
+function HttpServer:_sendBatchResult(client, batch, batch_err, verb)
+    if not batch then
+        self:_sendJSON(client, 400, {error = batch_err or "Invalid paths"})
+        return
+    end
+    local response = {
+        success = batch.failed == 0,
+        results = batch.results,
+        succeeded = batch.succeeded,
+        failed = batch.failed,
+    }
+    if batch.failed == 0 then
+        self:_sendJSON(client, 200, response)
+    else
+        response.error = batch.failed .. " of " .. #batch.results .. " items could not be " .. verb
+        self:_sendJSON(client, 400, response)
     end
 end
 
@@ -601,12 +762,17 @@ end
 --- Reads from the socket in fixed-size chunks, parses multipart boundaries
 --- on the fly, and writes file data directly to disk as it arrives.
 --- Memory usage stays constant (~64-128 KB) regardless of upload size.
+--- An existing file is never clobbered unless options.overwrite is set; then
+--- the new data is staged in "<name>.part" and renamed over the original only
+--- once complete (see FileOps:prepareUploadTarget / commitUpload).
 ---
 --- @param client userdata: the connected client socket
 --- @param content_length number: total bytes to read from the socket
 --- @param content_type string: Content-Type header value
 --- @param rel_dir string: relative directory path for uploaded files
-function HttpServer:_handleStreamingUpload(client, content_length, content_type, rel_dir)
+--- @param options table|nil: {overwrite = bool, safe_mode = bool}
+function HttpServer:_handleStreamingUpload(client, content_length, content_type, rel_dir, options)
+    options = options or {}
     local FileOps = self._fileops
     if not FileOps then
         self:_sendJSON(client, 500, {error = "File operations module not loaded"})
@@ -627,10 +793,7 @@ function HttpServer:_handleStreamingUpload(client, content_length, content_type,
         return
     end
 
-    local ok_lfs, lfs_mod = pcall(require, "lfs")
-    if not ok_lfs then
-        ok_lfs, lfs_mod = pcall(require, "libs/libkoreader-lfs")
-    end
+    local lfs_mod = loadLfs()
     local dir_attr = lfs_mod and lfs_mod.attributes(dir_path)
     if not dir_attr or dir_attr.mode ~= "directory" then
         self:_sendJSON(client, 400, {error = "Upload directory does not exist"})
@@ -651,20 +814,25 @@ function HttpServer:_handleStreamingUpload(client, content_length, content_type,
     local buffer = ""           -- accumulation buffer (kept small via flushing)
     local bytes_read = 0        -- total bytes consumed from the socket
     local current_file = nil    -- file handle for the file being written
-    local current_path = nil    -- full path to the file being written
+    local current_path = nil    -- name of the file being written (for messages)
+    local current_target = nil  -- FileOps upload target {dest, write, staged}
     local uploaded_files = {}
     local errors = {}
+    local error_codes = {}
 
-    --- Clean up the current file on error: close and remove partial file.
+    --- Clean up the current file on error: close and remove the partial
+    --- file. For an overwrite only the staged .part copy is removed, so the
+    --- original file survives a failed upload.
     local function cleanup_current_file()
         if current_file then
             pcall(function() current_file:close() end)
             current_file = nil
         end
-        if current_path then
-            pcall(function() os.remove(current_path) end)
-            current_path = nil
+        if current_target then
+            FileOps:abortUpload(current_target)
+            current_target = nil
         end
+        current_path = nil
     end
 
     --- Extract filename from Content-Disposition header string.
@@ -754,14 +922,25 @@ function HttpServer:_handleStreamingUpload(client, content_length, content_type,
 
                 local filename, fn_err = extract_filename(headers_str)
                 if filename then
-                    local file_path = dir_path .. "/" .. filename
-                    local f, open_err = io.open(file_path, "wb")
-                    if f then
-                        current_file = f
-                        current_path = file_path
+                    local target, target_err, target_code = FileOps:prepareUploadTarget(dir_path, filename, {
+                        overwrite = options.overwrite,
+                        safe_mode = options.safe_mode,
+                    })
+                    if not target then
+                        -- Conflict or refusal: this part's data is skipped.
+                        table.insert(errors, target_err)
+                        table.insert(error_codes, target_code)
+                        logger.info("FileSync HTTP: upload refused:", target_err)
                     else
-                        table.insert(errors, filename .. ": " .. tostring(open_err))
-                        logger.warn("FileSync HTTP: cannot open file for writing:", file_path, open_err)
+                        local f, open_err = io.open(target.write, "wb")
+                        if f then
+                            current_file = f
+                            current_path = filename
+                            current_target = target
+                        else
+                            table.insert(errors, filename .. ": " .. tostring(open_err))
+                            logger.warn("FileSync HTTP: cannot open file for writing:", target.write, open_err)
+                        end
                     end
                 else
                     -- Non-file form field or invalid filename — skip this part's data
@@ -832,17 +1011,27 @@ function HttpServer:_handleStreamingUpload(client, content_length, content_type,
                         end
                     end
 
-                    -- Close current file and record success
+                    -- Close current file, move a staged overwrite into
+                    -- place, and record success
                     local function finish_current_file()
                         if current_file then
-                            current_file:close()
+                            local closed, close_err = current_file:close()
                             current_file = nil
-                            local fname = current_path and current_path:match("([^/]+)$")
-                            if fname then
+                            local fname = current_path
+                            if not closed then
+                                table.insert(errors, (fname or "?") .. ": write failed: " .. tostring(close_err))
+                                cleanup_current_file()
+                                return
+                            end
+                            local committed, commit_err = FileOps:commitUpload(current_target)
+                            current_target = nil
+                            current_path = nil
+                            if not committed then
+                                table.insert(errors, (fname or "?") .. ": " .. tostring(commit_err))
+                            elseif fname then
                                 table.insert(uploaded_files, fname)
                                 logger.info("FileSync: Uploaded", fname, "to", dir_path)
                             end
-                            current_path = nil
                         end
                     end
 
@@ -928,9 +1117,12 @@ function HttpServer:_handleStreamingUpload(client, content_length, content_type,
             local data, _, partial = client:receive(drain_size)
             if data then
                 leftover = leftover - #data
-            elseif partial then
+            elseif partial and #partial > 0 then
                 leftover = leftover - #partial
             else
+                -- Closed or timed out: LuaSocket returns an empty partial
+                -- here, which must not count as progress (it would spin
+                -- forever and wedge the UI).
                 break
             end
         end
@@ -943,13 +1135,23 @@ function HttpServer:_handleStreamingUpload(client, content_length, content_type,
     buffer = nil
     collectgarbage("collect")
 
-    -- Send response
+    -- Send response. "files"/"errors" are additive: older clients only look
+    -- at success/error.
     if #uploaded_files > 0 then
-        self:_sendJSON(client, 200, {success = true, message = "Upload complete"})
+        self:_sendJSON(client, 200, {
+            success = true,
+            message = "Upload complete",
+            files = uploaded_files,
+            errors = #errors > 0 and errors or nil,
+        })
     elseif parse_error then
         self:_sendJSON(client, 400, {error = parse_error})
     elseif #errors > 0 then
-        self:_sendJSON(client, 400, {error = errors[1]})
+        -- A name clash answers 409 with a machine-readable code so the web UI
+        -- can offer Replace / Keep both / Skip.
+        local code = error_codes[1]
+        local status = (code == "exists" or code == "is_dir") and 409 or 400
+        self:_sendJSON(client, status, {error = errors[1], code = code})
     else
         self:_sendJSON(client, 400, {error = "No files were uploaded"})
     end
@@ -1027,6 +1229,7 @@ function HttpServer:_sendJSON(client, status, data)
         [400] = "Bad Request",
         [403] = "Forbidden",
         [404] = "Not Found",
+        [409] = "Conflict",
         [413] = "Payload Too Large",
         [500] = "Internal Server Error",
     })[status] or "OK"

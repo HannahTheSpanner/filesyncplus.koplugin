@@ -25,12 +25,14 @@
                 // Need to load the directory first, then show detail once loaded
                 currentPath = parentPath;
                 currentFilter = '';
+                selectedPaths = Object.create(null);
                 document.getElementById('searchInput').value = '';
                 var params = new URLSearchParams({
                     path: currentPath,
                     sort: currentSort,
                     order: currentOrder,
-                    filter: currentFilter
+                    filter: currentFilter,
+                    hidden: showHidden ? '1' : '0'
                 });
                 api('GET', '/api/files?' + params).then(function(data) {
                     renderBreadcrumbs(data.breadcrumbs);

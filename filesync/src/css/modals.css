@@ -354,3 +354,150 @@
     flex: 1;
     min-width: 0;
 }
+
+/* ===== Item lists in dialogs (batch delete, results) ===== */
+.modal-item-list {
+    list-style: none;
+    margin: 0 0 16px;
+    padding: 6px 10px;
+    max-height: 30vh;
+    overflow-y: auto;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.modal-item-list li {
+    padding: 3px 0;
+    overflow-wrap: anywhere;
+}
+
+.report-list li {
+    display: flex;
+    flex-direction: column;
+}
+
+.report-name {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.report-error {
+    color: var(--danger);
+}
+
+.modal-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+    font-size: 14px;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+#conflictOverlay .modal-actions,
+#moveOverlay .modal-actions {
+    flex-wrap: wrap;
+}
+
+#conflictOverlay .modal-actions .btn {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+/* ===== Move dialog folder tree ===== */
+.move-tree {
+    max-height: 45vh;
+    overflow-y: auto;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    padding: 4px 0;
+    margin-bottom: 10px;
+}
+
+.move-children {
+    display: none;
+}
+
+.move-node.expanded > .move-children {
+    display: block;
+}
+
+.move-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-block: 6px;
+    padding-inline-end: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--text);
+}
+
+.move-row:hover {
+    background: var(--surface-hover);
+}
+
+.move-row.selected {
+    background: var(--primary-light);
+    color: var(--primary);
+    font-weight: 600;
+}
+
+.move-row.disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.move-row.is-hidden {
+    opacity: 0.7;
+}
+
+.move-toggle {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 13px;
+    flex: 0 0 auto;
+}
+
+.move-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.move-label svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+    color: var(--file-icon-dir-text);
+}
+
+.move-loading {
+    padding: 6px 40px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.move-loading.error {
+    color: var(--danger);
+}
+
+.move-dest {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 14px;
+    overflow-wrap: anywhere;
+}
+
+[dir="rtl"] .move-toggle {
+    transform: scaleX(-1);
+}

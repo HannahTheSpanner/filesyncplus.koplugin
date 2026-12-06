@@ -11,6 +11,11 @@
     window.renameItem = function(path, oldName) {
         showModal(t('Rename'), oldName, t('Rename'), async function(newName) {
             if (!newName || newName === oldName) return;
+            var invalid = validateName(newName);
+            if (invalid) {
+                showToast(t('Rename failed:') + ' ' + invalid, 'error');
+                return;
+            }
             try {
                 var parentPath = path.substring(0, path.lastIndexOf('/')) || '/';
                 var newPath = parentPath + '/' + newName;
@@ -61,6 +66,11 @@
     window.showNewFolderModal = function() {
         showModal(t('New Folder'), '', t('Create'), async function(name) {
             if (!name) return;
+            var invalid = validateName(name);
+            if (invalid) {
+                showToast(t('Failed to create folder:') + ' ' + invalid, 'error');
+                return;
+            }
             try {
                 var newPath = (currentPath === '/' ? '' : currentPath) + '/' + name;
                 await api('POST', '/api/mkdir', { path: newPath });
@@ -165,6 +175,7 @@
             actHtml += '<button class="btn btn-primary" onclick="detailDownload()">' + icons.download + '<span>' + escapeHtml(t('Download')) + '</span></button>';
         }
         actHtml += '<button class="btn btn-secondary" onclick="detailRename()">' + icons.rename + '<span>' + escapeHtml(t('Rename')) + '</span></button>';
+        actHtml += '<button class="btn btn-secondary" onclick="detailMove()">' + icons.move + '<span>' + escapeHtml(t('Move')) + '</span></button>';
         actHtml += '<button class="btn btn-danger" onclick="detailDelete()">' + icons.trash + '<span>' + escapeHtml(t('Delete')) + '</span></button>';
         actionsEl.innerHTML = actHtml;
 
@@ -315,6 +326,12 @@
                 return;
             }
             var finalName = newName + extPart;
+            var invalid = validateName(finalName);
+            if (invalid) {
+                showToast(t('Rename failed:') + ' ' + invalid, 'error');
+                restoreModalInput();
+                return;
+            }
             try {
                 var parentPath = entry.path.substring(0, entry.path.lastIndexOf('/')) || '/';
                 var newPath = parentPath + '/' + finalName;
@@ -329,6 +346,14 @@
                 restoreModalInput();
             }
         };
+    };
+
+    window.detailMove = function() {
+        if (!currentDetailEntry) return;
+        moveItems([currentDetailEntry], function() {
+            _hideDetailInternal();
+            history.replaceState({path: currentPath}, '', '#' + encodeURI(currentPath));
+        });
     };
 
     window.detailDelete = function() {

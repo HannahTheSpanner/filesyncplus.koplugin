@@ -9,6 +9,25 @@
         return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
     }
 
+    /**
+     * Client-side check of a file/folder name before it is sent to the
+     * server (which validates again). Returns a translated error, or ''.
+     */
+    function validateName(name) {
+        if (!name) return t('Name cannot be empty');
+        if (name.indexOf('/') !== -1 || name.indexOf('\\') !== -1) return t('Name cannot contain slashes');
+        if (name === '.' || name === '..') return t('Name cannot be . or ..');
+        if (name.indexOf('..') !== -1) return t('Name cannot contain ..');
+        if (/[\x00-\x1f\x7f]/.test(name)) return t('Name contains invalid characters');
+        var bytes = (typeof TextEncoder !== 'undefined') ? new TextEncoder().encode(name).length : name.length;
+        if (bytes > 255) return t('Name is too long');
+        return '';
+    }
+
+    function joinPath(dir, name) {
+        return (dir === '/' ? '' : dir) + '/' + name;
+    }
+
     function formatDate(timestamp) {
         if (!timestamp) return '';
         var d = new Date(timestamp * 1000);
@@ -326,8 +345,18 @@
     }
 
     // ===== Confirm Dialog =====
-    function showConfirm(title, message, btnText, callback, showSdr, warningMsg) {
+    // listItems (optional): names shown as a list under the message, e.g. the
+    // items of a batch delete.
+    function showConfirm(title, message, btnText, callback, showSdr, warningMsg, listItems) {
         confirmCallback = callback;
+        var listEl = document.getElementById('confirmList');
+        if (listItems && listItems.length) {
+            listEl.innerHTML = listItems.map(function(n) { return '<li>' + escapeHtml(n) + '</li>'; }).join('');
+            listEl.style.display = '';
+        } else {
+            listEl.innerHTML = '';
+            listEl.style.display = 'none';
+        }
         document.getElementById('confirmTitle').textContent = title;
         document.getElementById('confirmMessage').textContent = message;
         document.getElementById('confirmBtn').textContent = btnText;

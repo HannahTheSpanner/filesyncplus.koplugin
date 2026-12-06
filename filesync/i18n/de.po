@@ -426,3 +426,136 @@ msgstr "Der Server ist in Netzwerken und auf Geräten mit mDNS-Unterstützung au
 
 msgid "Name under which the server is reachable on the local network (e.g. http://filesync.local). Works out of the box on macOS, iOS and Windows; Linux needs avahi; most Android browsers cannot resolve .local names, so use the IP address or QR code there."
 msgstr "Name, unter dem der Server im lokalen Netzwerk erreichbar ist (z. B. http://filesync.local). Funktioniert direkt unter macOS, iOS und Windows; Linux benötigt avahi; die meisten Android-Browser können .local-Namen nicht auflösen, verwenden Sie dort die IP-Adresse oder den QR-Code."
+
+# File management (move, multi-select, upload conflicts) — modelled after CrossPoint Reader
+msgid "Select"
+msgstr "Auswählen"
+
+msgid "Select all"
+msgstr "Alle auswählen"
+
+msgid "{n} selected"
+msgstr "{n} ausgewählt"
+
+msgid "Clear"
+msgstr "Aufheben"
+
+msgid "Move"
+msgstr "Verschieben"
+
+msgid "Move here"
+msgstr "Hierher verschieben"
+
+msgid "Move: {name}"
+msgstr "Verschieben: {name}"
+
+msgid "Move {n} items"
+msgstr "{n} Elemente verschieben"
+
+msgid "Moved successfully"
+msgstr "Erfolgreich verschoben"
+
+msgid "Move failed:"
+msgstr "Verschieben fehlgeschlagen:"
+
+msgid "{n} items moved"
+msgstr "{n} Elemente verschoben"
+
+msgid "Some items could not be moved"
+msgstr "Einige Elemente konnten nicht verschoben werden"
+
+msgid "Already in this folder"
+msgstr "Bereits in diesem Ordner"
+
+msgid "Destination:"
+msgstr "Ziel:"
+
+msgid "Expand"
+msgstr "Aufklappen"
+
+msgid "Delete selected"
+msgstr "Auswahl löschen"
+
+msgid "Delete these {n} items?"
+msgstr "Diese {n} Elemente löschen?"
+
+msgid "Selected folders will be deleted with everything inside them."
+msgstr "Ausgewählte Ordner werden mit ihrem gesamten Inhalt gelöscht."
+
+msgid "{n} items deleted"
+msgstr "{n} Elemente gelöscht"
+
+msgid "Some items could not be deleted"
+msgstr "Einige Elemente konnten nicht gelöscht werden"
+
+msgid "{n} of {m} items failed"
+msgstr "{n} von {m} Elementen fehlgeschlagen"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "Show hidden files"
+msgstr "Versteckte Dateien anzeigen"
+
+msgid "Hide hidden files"
+msgstr "Versteckte Dateien ausblenden"
+
+msgid "Name already in use"
+msgstr "Name bereits vergeben"
+
+msgid "A file named \"{name}\" already exists here."
+msgstr "Hier gibt es bereits eine Datei namens „{name}“."
+
+msgid "A folder named \"{name}\" already exists here."
+msgstr "Hier gibt es bereits einen Ordner namens „{name}“."
+
+msgid "A folder named \"{name}\" already exists here. Replace merges into it and overwrites files with the same name."
+msgstr "Hier gibt es bereits einen Ordner namens „{name}“. Ersetzen führt die Inhalte zusammen und überschreibt Dateien mit gleichem Namen."
+
+msgid "Do this for all conflicts"
+msgstr "Für alle Konflikte übernehmen"
+
+msgid "Replace"
+msgstr "Ersetzen"
+
+msgid "Keep both"
+msgstr "Beide behalten"
+
+msgid "Skip"
+msgstr "Überspringen"
+
+msgid "Skipped"
+msgstr "Übersprungen"
+
+msgid "Uploaded {n} of {m} files"
+msgstr "{n} von {m} Dateien hochgeladen"
+
+msgid "{n} uploads failed"
+msgstr "{n} Uploads fehlgeschlagen"
+
+msgid "Retry"
+msgstr "Erneut versuchen"
+
+msgid "Retry all"
+msgstr "Alle erneut versuchen"
+
+msgid "Dismiss"
+msgstr "Verwerfen"
+
+msgid "Name cannot be empty"
+msgstr "Der Name darf nicht leer sein"
+
+msgid "Name cannot contain slashes"
+msgstr "Der Name darf keine Schrägstriche enthalten"
+
+msgid "Name cannot be . or .."
+msgstr "Der Name darf nicht . oder .. sein"
+
+msgid "Name cannot contain .."
+msgstr "Der Name darf nicht .. enthalten"
+
+msgid "Name contains invalid characters"
+msgstr "Der Name enthält ungültige Zeichen"
+
+msgid "Name is too long"
+msgstr "Der Name ist zu lang"
